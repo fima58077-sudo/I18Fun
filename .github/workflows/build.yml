@@ -1,0 +1,42 @@
+name: Build i18fun
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: brew install ldid dpkg
+
+      - name: Build deb
+        run: |
+          set -euo pipefail
+          unzip -q i18fun.zip -d src
+          cd src
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          APP=pkg/var/jb/Applications/Passwords.app
+          LIB=pkg/var/jb/Library/MobileSubstrate/DynamicLibraries
+          mkdir -p "$APP" "$LIB" pkg/DEBIAN
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios15.0 -sdk "$SDK" \
+            -O -parse-as-library Sources/*.swift -o "$APP/Passwords"
+          xcrun --sdk iphoneos clang -arch arm64 -arch arm64e -isysroot "$SDK" \
+            -miphoneos-version-min=15.0 -dynamiclib -fobjc-arc -O2 \
+            -framework Foundation -framework UIKit -framework LocalAuthentication \
+            Tweak/Tweak.m -o "$LIB/i18fun.dylib"
+          cp Tweak/i18fun.plist "$LIB/"
+          cp Resources/* "$APP/"
+          ldid -Sentitlements.plist "$APP/Passwords"
+          ldid -S "$LIB/i18fun.dylib"
+          cp DEBIAN/* pkg/DEBIAN/
+          chmod 755 pkg/DEBIAN/postinst pkg/DEBIAN/prerm "$APP/Passwords" "$LIB/i18fun.dylib"
+          dpkg-deb --root-owner-group -Zxz -b pkg ../i18fun_1.0.0_iphoneos-arm64.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i18fun
+          path: "*.deb"
